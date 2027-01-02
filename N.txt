@@ -1,1398 +1,185 @@
--- ============================================================
--- MENU "AUG" + FRIEND CHECKER (CHỮ TRẮNG RÕ + Ô 2,3,4 ĐỂ TRỐNG)
--- ============================================================
-task.spawn(function()
-    local env = (getgenv and getgenv()) or _G
-    env.__AugMenu_Loaded = true
-
-    local _Players = game:GetService("Players")
-    local _CoreGui = game:GetService("CoreGui")
-    local _StarterGui = game:GetService("StarterGui")
-    local _HttpService = game:GetService("HttpService")
-    local _LocalPlayer = _Players.LocalPlayer or _Players.PlayerAdded:Wait()
-
-    local _CONFIG = {
-        Notify = true,
-        DelayPerPlayer = 0.15,
-        RetryDelay = 1.5,
-        StartMinimized = false -- Đặt true nếu muốn mở game ra là ở dạng ô "Aug"
-    }
-
-    local _destroyed = false
-
-    local function _notify(title, text, duration)
-        if _destroyed or not _CONFIG.Notify then return end
-        pcall(function()
-            _StarterGui:SetCore("SendNotification", {
-                Title = title,
-                Text = text,
-                Duration = duration or 3
-            })
-        end)
-    end
-
-    -- ============================================================
-    -- PHẦN MẠNG & LẤY DỮ LIỆU BẠN BÈ (3 LỚP + TỰ RETRY VỀ 0)
-    -- ============================================================
-    local _httpRequest = (syn and syn.request)
-        or (http and http.request)
-        or http_request
-        or request
-
-    local function _fetchUrl(url)
-        if _destroyed then return nil, "Script stopped" end
-
-        if _httpRequest then
-            local ok, res = pcall(function()
-                return _httpRequest({ Url = url, Method = "GET" })
-            end)
-            if ok and res and (res.StatusCode == 200 or res.Success) and res.Body then
-                return res.Body, nil
-            end
-        end
-
-        local okGet, body = pcall(function()
-            return game:HttpGet(url)
-        end)
-        if okGet and body and #body > 0 then
-            return body, nil
-        end
-
-        return nil, tostring(body)
-    end
-
-    local function _getFriendMap(userId)
-        if _destroyed then return nil, "Script stopped" end
-        local friendMap = {}
-
-        local url = "https://friends.roblox.com/v1/users/" .. tostring(userId) .. "/friends"
-        local body, httpErr = _fetchUrl(url)
-        if body then
-            local okJson, decoded = pcall(function()
-                return _HttpService:JSONDecode(body)
-            end)
-            if okJson and decoded and type(decoded.data) == "table" then
-                for _, item in ipairs(decoded.data) do
-                    if item and item.id then
-                        friendMap[item.id] = true
-                    end
-                end
-                return friendMap, nil
-            end
-        end
-
-        local okPages, pages = pcall(function()
-            return _Players:GetFriendsAsync(userId)
-        end)
-        if okPages and pages then
-            while not _destroyed do
-                local okPage, itemList = pcall(function()
-                    return pages:GetCurrentPage()
-                end)
-                if okPage and itemList then
-                    for _, info in ipairs(itemList) do
-                        if info and info.Id then
-                            friendMap[info.Id] = true
-                        end
-                    end
-                end
-                if pages.IsFinished then break end
-                local okNext = pcall(function()
-                    pages:AdvanceToNextPageAsync()
-                end)
-                if not okNext then break end
-            end
-            return friendMap, nil
-        end
-
-        return nil, "HTTP: " .. tostring(httpErr) .. " | Async: " .. tostring(pages)
-    end
-
-    local function _checkFallback(p1, p2)
-        if _destroyed then return false end
-        local ok1, res1 = pcall(function()
-            return p1:IsFriendsWith(p2.UserId)
-        end)
-        if ok1 and res1 == true then return true end
-
-        local ok2, res2 = pcall(function()
-            return p2:IsFriendsWith(p1.UserId)
-        end)
-        return ok2 and res2 == true
-    end
-
-    -- ============================================================
-    -- HÀM TẠO STYLE (ĐÃ FIX CHỮ TRẮNG SÁNG RÕ TRÊN NỀN GRADIENT)
-    -- ============================================================
-    local function _applyGlassStyle(frame, cornerRadius)
-        frame.BackgroundColor3 = Color3.fromRGB(10, 22, 30)
-        frame.BackgroundTransparency = 0.22
-        frame.BorderSizePixel = 0
-
-        local corner = Instance.new("UICorner", frame)
-        corner.CornerRadius = UDim.new(0, cornerRadius or 10)
-
-        local stroke = Instance.new("UIStroke", frame)
-        stroke.Color = Color3.fromRGB(78, 138, 162)
-        stroke.Thickness = 2
-        stroke.Transparency = 0.2
-    end
-
-    local function _createStyledButton(parent, text, layoutOrder)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, 0, 0, 34)
-        btn.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
-        btn.BorderSizePixel = 0
-        btn.Text = "" -- Để trống để UIGradient không nhuộm đen chữ
-        btn.AutoButtonColor = false
-        btn.LayoutOrder = layoutOrder or 1
-        btn.Parent = parent
-
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
-
-        local grad = Instance.new("UIGradient", btn)
-        grad.Rotation = 90
-        grad.Color = ColorSequence.new({
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(36, 42, 48)),
-            ColorSequenceKeypoint.new(0.45, Color3.fromRGB(14, 18, 22)),
-            ColorSequenceKeypoint.new(0.55, Color3.fromRGB(10, 14, 18)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(28, 34, 40))
-        })
-
-        local stroke = Instance.new("UIStroke", btn)
-        stroke.Color = Color3.fromRGB(110, 135, 150)
-        stroke.Thickness = 1.2
-        stroke.Transparency = 0.35
-
-        -- Nhãn chữ riêng để luôn trắng sáng rõ ràng
-        local lbl = Instance.new("TextLabel")
-        lbl.Name = "ButtonText"
-        lbl.Size = UDim2.new(1, 0, 1, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = text
-        lbl.TextColor3 = Color3.fromRGB(240, 248, 255)
-        lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 14
-        lbl.ZIndex = 2
-        lbl.Parent = btn
-
-        btn.MouseEnter:Connect(function()
-            stroke.Color = Color3.fromRGB(140, 210, 235)
-            stroke.Transparency = 0.05
-        end)
-        btn.MouseLeave:Connect(function()
-            stroke.Color = Color3.fromRGB(110, 135, 150)
-            stroke.Transparency = 0.35
-        end)
-
-        btn:GetPropertyChangedSignal("Text"):Connect(function()
-            if btn.Text ~= "" then
-                lbl.Text = btn.Text
-                btn.Text = ""
-            end
-        end)
-
-        return btn
-    end
-
-    -- ============================================================
-    -- KHỞI TẠO SCREENGUI
-    -- ============================================================
-    local _guiParent = _CoreGui
-    local _okCore = pcall(function()
-        local test = Instance.new("Folder")
-        test.Parent = _CoreGui
-        test:Destroy()
-    end)
-    if not _okCore then
-        _guiParent = _LocalPlayer:WaitForChild("PlayerGui")
-    end
-
-    local _oldGui = _guiParent:FindFirstChild("__AugMenuGUI")
-    if _oldGui then _oldGui:Destroy() end
-
-    local _screenGui = Instance.new("ScreenGui")
-    _screenGui.Name = "__AugMenuGUI"
-    _screenGui.ResetOnSpawn = false
-    _screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    _screenGui.Parent = _guiParent
-
-    -- 1. Ô THU GỌN "Aug" (kéo thả được)
-    local _augPill = Instance.new("TextButton")
-    _augPill.Name = "AugPill"
-    _augPill.Size = UDim2.new(0, 74, 0, 34)
-    _augPill.Position = UDim2.new(0, 18, 0.5, -17)
-    _augPill.Text = "Aug"
-    _augPill.TextColor3 = Color3.fromRGB(230, 248, 255)
-    _augPill.Font = Enum.Font.GothamBold
-    _augPill.TextSize = 14
-    _augPill.Active = true
-    _augPill.Draggable = true
-    _augPill.Visible = _CONFIG.StartMinimized
-    _augPill.Parent = _screenGui
-    _applyGlassStyle(_augPill, 8)
-
-    -- 2. KHUNG MENU CHÍNH
-    local _mainFrame = Instance.new("Frame")
-    _mainFrame.Name = "AugMainFrame"
-    _mainFrame.Size = UDim2.new(0, 270, 0, 232)
-    _mainFrame.Position = UDim2.new(0.5, -135, 0.5, -116)
-    _mainFrame.Active = true
-    _mainFrame.Draggable = true
-    _mainFrame.Visible = not _CONFIG.StartMinimized
-    _mainFrame.Parent = _screenGui
-    _applyGlassStyle(_mainFrame, 12)
-
-    local _titleLabel = Instance.new("TextLabel")
-    _titleLabel.Size = UDim2.new(1, -80, 0, 28)
-    _titleLabel.Position = UDim2.new(0, 14, 0, 6)
-    _titleLabel.BackgroundTransparency = 1
-    _titleLabel.Text = "AUG"
-    _titleLabel.TextColor3 = Color3.fromRGB(210, 240, 250)
-    _titleLabel.Font = Enum.Font.GothamBold
-    _titleLabel.TextSize = 14
-    _titleLabel.TextXAlignment = Enum.TextXAlignment.Left
-    _titleLabel.Parent = _mainFrame
-
-    -- Nút thu gọn về ô "Aug"
-    local _minBtn = Instance.new("TextButton")
-    _minBtn.Size = UDim2.new(0, 24, 0, 22)
-    _minBtn.Position = UDim2.new(1, -62, 0, 9)
-    _minBtn.BackgroundColor3 = Color3.fromRGB(24, 46, 58)
-    _minBtn.BorderSizePixel = 0
-    _minBtn.Text = "–"
-    _minBtn.TextColor3 = Color3.fromRGB(220, 245, 255)
-    _minBtn.Font = Enum.Font.GothamBold
-    _minBtn.TextSize = 14
-    _minBtn.Parent = _mainFrame
-    Instance.new("UICorner", _minBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Nút "X" DỪNG HOẠT ĐỘNG & TẮT HẲN SCRIPT
-    local _closeStopBtn = Instance.new("TextButton")
-    _closeStopBtn.Name = "StopScriptBtn"
-    _closeStopBtn.Size = UDim2.new(0, 24, 0, 22)
-    _closeStopBtn.Position = UDim2.new(1, -34, 0, 9)
-    _closeStopBtn.BackgroundColor3 = Color3.fromRGB(175, 45, 55)
-    _closeStopBtn.BorderSizePixel = 0
-    _closeStopBtn.Text = "X"
-    _closeStopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    _closeStopBtn.Font = Enum.Font.GothamBold
-    _closeStopBtn.TextSize = 12
-    _closeStopBtn.Parent = _mainFrame
-    Instance.new("UICorner", _closeStopBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Vùng chứa 4 nút menu chính (Ô 1: Check Friends, Ô 2-4: Để trống)
-    local _menuPage = Instance.new("Frame")
-    _menuPage.Name = "MenuPage"
-    _menuPage.Size = UDim2.new(1, -24, 1, -46)
-    _menuPage.Position = UDim2.new(0, 12, 0, 38)
-    _menuPage.BackgroundTransparency = 1
-    _menuPage.Parent = _mainFrame
-
-    local _menuLayout = Instance.new("UIListLayout", _menuPage)
-    _menuLayout.Padding = UDim.new(0, 8)
-    _menuLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local _btnCheckFriends = _createStyledButton(_menuPage, "Check Friends (0)", 1)
-    local _btnSlot2        = _createStyledButton(_menuPage, "", 2) -- Ô số 2 (để trống)
-    local _btnSlot3        = _createStyledButton(_menuPage, "", 3) -- Ô số 3 (để trống)
-    local _btnSlot4        = _createStyledButton(_menuPage, "", 4) -- Ô số 4 (để trống)
-
-    -- 3. TRANG DANH SÁCH BẠN BÈ
-    local _friendsPage = Instance.new("Frame")
-    _friendsPage.Name = "FriendsPage"
-    _friendsPage.Size = UDim2.new(1, -20, 1, -42)
-    _friendsPage.Position = UDim2.new(0, 10, 0, 36)
-    _friendsPage.BackgroundTransparency = 1
-    _friendsPage.Visible = false
-    _friendsPage.Parent = _mainFrame
-
-    local _statusLabel = Instance.new("TextLabel")
-    _statusLabel.Size = UDim2.new(1, -116, 0, 18)
-    _statusLabel.Position = UDim2.new(0, 2, 0, 0)
-    _statusLabel.BackgroundTransparency = 1
-    _statusLabel.Text = "Sẵn sàng..."
-    _statusLabel.TextColor3 = Color3.fromRGB(165, 210, 225)
-    _statusLabel.Font = Enum.Font.Gotham
-    _statusLabel.TextSize = 11
-    _statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-    _statusLabel.Parent = _friendsPage
-
-    -- Nút Quét lại nằm gọn ngay trong trang danh sách bạn bè
-    local _rescanBtn = Instance.new("TextButton")
-    _rescanBtn.Size = UDim2.new(0, 52, 0, 18)
-    _rescanBtn.Position = UDim2.new(1, -108, 0, 0)
-    _rescanBtn.BackgroundColor3 = Color3.fromRGB(40, 95, 130)
-    _rescanBtn.BorderSizePixel = 0
-    _rescanBtn.Text = "Quét lại"
-    _rescanBtn.TextColor3 = Color3.fromRGB(235, 248, 255)
-    _rescanBtn.Font = Enum.Font.GothamBold
-    _rescanBtn.TextSize = 10
-    _rescanBtn.Parent = _friendsPage
-    Instance.new("UICorner", _rescanBtn).CornerRadius = UDim.new(0, 5)
-
-    local _backBtn = Instance.new("TextButton")
-    _backBtn.Size = UDim2.new(0, 52, 0, 18)
-    _backBtn.Position = UDim2.new(1, -52, 0, 0)
-    _backBtn.BackgroundColor3 = Color3.fromRGB(28, 52, 66)
-    _backBtn.BorderSizePixel = 0
-    _backBtn.Text = "Quay lại"
-    _backBtn.TextColor3 = Color3.fromRGB(230, 245, 255)
-    _backBtn.Font = Enum.Font.GothamBold
-    _backBtn.TextSize = 10
-    _backBtn.Parent = _friendsPage
-    Instance.new("UICorner", _backBtn).CornerRadius = UDim.new(0, 5)
-
-    local _scroll = Instance.new("ScrollingFrame")
-    _scroll.Size = UDim2.new(1, 0, 0, 154)
-    _scroll.Position = UDim2.new(0, 0, 0, 22)
-    _scroll.BackgroundColor3 = Color3.fromRGB(8, 16, 22)
-    _scroll.BackgroundTransparency = 0.25
-    _scroll.BorderSizePixel = 0
-    _scroll.ScrollBarThickness = 5
-    _scroll.ScrollingDirection = Enum.ScrollingDirection.Y
-    _scroll.ScrollBarImageColor3 = Color3.fromRGB(95, 165, 190)
-    _scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    _scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    _scroll.Parent = _friendsPage
-    Instance.new("UICorner", _scroll).CornerRadius = UDim.new(0, 8)
-
-    local _listLayout = Instance.new("UIListLayout", _scroll)
-    _listLayout.Padding = UDim.new(0, 4)
-    _listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local _listPadding = Instance.new("UIPadding", _scroll)
-    _listPadding.PaddingTop = UDim.new(0, 6)
-    _listPadding.PaddingBottom = UDim.new(0, 6)
-    _listPadding.PaddingLeft = UDim.new(0, 6)
-    _listPadding.PaddingRight = UDim.new(0, 10)
-
-    local function _clearList()
-        for _, child in ipairs(_scroll:GetChildren()) do
-            if child:IsA("TextLabel") or child:IsA("Frame") then
-                child:Destroy()
-            end
-        end
-    end
-
-    local function _addPairRow(text, order, isEmptyMsg)
-        local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, 0, 0, 32)
-        row.BackgroundColor3 = isEmptyMsg and Color3.fromRGB(14, 24, 32) or Color3.fromRGB(20, 38, 48)
-        row.BorderSizePixel = 0
-        row.LayoutOrder = order
-        row.Parent = _scroll
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
-
-        local rStroke = Instance.new("UIStroke", row)
-        rStroke.Color = Color3.fromRGB(70, 120, 140)
-        rStroke.Thickness = 1
-        rStroke.Transparency = 0.55
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -12, 1, 0)
-        lbl.Position = UDim2.new(0, 6, 0, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = text
-        lbl.TextColor3 = isEmptyMsg and Color3.fromRGB(150, 180, 195) or Color3.fromRGB(235, 248, 255)
-        lbl.Font = Enum.Font.Gotham
-        lbl.TextSize = 11
-        lbl.TextWrapped = true
-        lbl.TextXAlignment = isEmptyMsg and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
-        lbl.Parent = row
-    end
-
--- ============================================================
-    -- GIAO DIỆN KIỂM TRA CẶP (BỎ DANH SÁCH, CHỈ HIỆN KẾT QUẢ A & B)
-    -- ============================================================
-    local _oldCheckBar = _friendsPage:FindFirstChild("PairCheckBar")
-    if _oldCheckBar then _oldCheckBar:Destroy() end
-    local _oldDropdown = _friendsPage:FindFirstChild("PlayerDropdown")
-    if _oldDropdown then _oldDropdown:Destroy() end
-    local _oldResultBox = _friendsPage:FindFirstChild("ResultBox")
-    if _oldResultBox then _oldResultBox:Destroy() end
-
-    -- Ẩn khung danh sách cuộn cũ
-    _scroll.Visible = false
-    _statusLabel.Text = "Chọn 2 người để kiểm tra..."
-    _rescanBtn.Text = "Check lại"
-    _btnCheckFriends.Text = "Check Friends"
-
-    -- Thanh chọn người A & người B
-    local _pairCheckBar = Instance.new("Frame")
-    _pairCheckBar.Name = "PairCheckBar"
-    _pairCheckBar.Size = UDim2.new(1, 0, 0, 26)
-    _pairCheckBar.Position = UDim2.new(0, 0, 0, 22)
-    _pairCheckBar.BackgroundTransparency = 1
-    _pairCheckBar.Parent = _friendsPage
-
-    local _selectedA = nil
-    local _selectedB = nil
-    local _activeSlot = nil
-
-    local function _makeSelectorBtn(name, placeholder, size, pos)
-        local btn = Instance.new("TextButton")
-        btn.Name = name
-        btn.Size = size
-        btn.Position = pos
-        btn.BackgroundColor3 = Color3.fromRGB(16, 30, 38)
-        btn.BorderSizePixel = 0
-        btn.Text = placeholder
-        btn.TextColor3 = Color3.fromRGB(185, 220, 235)
-        btn.Font = Enum.Font.GothamBold
-        btn.TextSize = 11
-        btn.TextTruncate = Enum.TextTruncate.AtEnd
-        btn.Parent = _pairCheckBar
-        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-        local st = Instance.new("UIStroke", btn)
-        st.Color = Color3.fromRGB(70, 120, 140)
-        st.Thickness = 1
-        return btn
-    end
-
-    local _btnA = _makeSelectorBtn("BtnA", "Chọn người A...", UDim2.new(1, 0, 1, 0), UDim2.new(0, 0, 0, 0))
-    local _btnB = _makeSelectorBtn("BtnB", "Chọn người B...", UDim2.new(0.49, 0, 1, 0), UDim2.new(0.51, 0, 0, 0))
-    _btnB.Visible = false
-
-    -- KHUNG HIỂN THỊ KẾT QUẢ TO RÕ (THAY CHO DANH SÁCH CŨ)
-    local _resultBox = Instance.new("Frame")
-    _resultBox.Name = "ResultBox"
-    _resultBox.Size = UDim2.new(1, 0, 0, 122)
-    _resultBox.Position = UDim2.new(0, 0, 0, 54)
-    _resultBox.BackgroundColor3 = Color3.fromRGB(10, 20, 28)
-    _resultBox.BackgroundTransparency = 0.15
-    _resultBox.BorderSizePixel = 0
-    _resultBox.Parent = _friendsPage
-    Instance.new("UICorner", _resultBox).CornerRadius = UDim.new(0, 8)
-
-    local _resultStroke = Instance.new("UIStroke", _resultBox)
-    _resultStroke.Color = Color3.fromRGB(70, 120, 140)
-    _resultStroke.Thickness = 1.5
-
-    local _resultIcon = Instance.new("TextLabel")
-    _resultIcon.Size = UDim2.new(1, -16, 0, 42)
-    _resultIcon.Position = UDim2.new(0, 8, 0, 16)
-    _resultIcon.BackgroundTransparency = 1
-    _resultIcon.Text = "—"
-    _resultIcon.TextColor3 = Color3.fromRGB(165, 210, 225)
-    _resultIcon.Font = Enum.Font.GothamBold
-    _resultIcon.TextSize = 28
-    _resultIcon.Parent = _resultBox
-
-    local _resultTitle = Instance.new("TextLabel")
-    _resultTitle.Size = UDim2.new(1, -16, 0, 24)
-    _resultTitle.Position = UDim2.new(0, 8, 0, 58)
-    _resultTitle.BackgroundTransparency = 1
-    _resultTitle.Text = "Chưa có kết quả"
-    _resultTitle.TextColor3 = Color3.fromRGB(220, 240, 250)
-    _resultTitle.Font = Enum.Font.GothamBold
-    _resultTitle.TextSize = 14
-    _resultTitle.Parent = _resultBox
-
-    local _resultSub = Instance.new("TextLabel")
-    _resultSub.Size = UDim2.new(1, -16, 0, 28)
-    _resultSub.Position = UDim2.new(0, 8, 0, 84)
-    _resultSub.BackgroundTransparency = 1
-    _resultSub.Text = "Hãy chọn người A và người B ở trên"
-    _resultSub.TextColor3 = Color3.fromRGB(150, 185, 200)
-    _resultSub.Font = Enum.Font.Gotham
-    _resultSub.TextSize = 11
-    _resultSub.TextWrapped = true
-    _resultSub.Parent = _resultBox
-
-    local function _setResultUI(state, title, sub)
-        if _destroyed then return end
-        if state == "friend" then
-            _resultStroke.Color = Color3.fromRGB(60, 210, 120)
-            _resultIcon.Text = "✔"
-            _resultIcon.TextColor3 = Color3.fromRGB(60, 220, 130)
-            _resultTitle.TextColor3 = Color3.fromRGB(110, 245, 165)
-        elseif state == "not_friend" then
-            _resultStroke.Color = Color3.fromRGB(225, 75, 85)
-            _resultIcon.Text = "✖"
-            _resultIcon.TextColor3 = Color3.fromRGB(235, 85, 95)
-            _resultTitle.TextColor3 = Color3.fromRGB(255, 130, 140)
-        elseif state == "loading" then
-            _resultStroke.Color = Color3.fromRGB(95, 175, 210)
-            _resultIcon.Text = "..."
-            _resultIcon.TextColor3 = Color3.fromRGB(130, 205, 235)
-            _resultTitle.TextColor3 = Color3.fromRGB(220, 240, 250)
-        else
-            _resultStroke.Color = Color3.fromRGB(70, 120, 140)
-            _resultIcon.Text = "—"
-            _resultIcon.TextColor3 = Color3.fromRGB(165, 210, 225)
-            _resultTitle.TextColor3 = Color3.fromRGB(220, 240, 250)
-        end
-        _resultTitle.Text = title
-        _resultSub.Text = sub
-    end
-
-    -- Dropdown chọn người chơi (hiện đè lên khung kết quả khi mở)
-    local _dropdown = Instance.new("ScrollingFrame")
-    _dropdown.Name = "PlayerDropdown"
-    _dropdown.Size = UDim2.new(1, 0, 0, 122)
-    _dropdown.Position = UDim2.new(0, 0, 0, 54)
-    _dropdown.BackgroundColor3 = Color3.fromRGB(10, 20, 28)
-    _dropdown.BackgroundTransparency = 0.04
-    _dropdown.BorderSizePixel = 0
-    _dropdown.ScrollBarThickness = 5
-    _dropdown.ScrollingDirection = Enum.ScrollingDirection.Y
-    _dropdown.ScrollBarImageColor3 = Color3.fromRGB(95, 165, 190)
-    _dropdown.CanvasSize = UDim2.new(0, 0, 0, 0)
-    _dropdown.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    _dropdown.ZIndex = 10
-    _dropdown.Visible = false
-    _dropdown.Parent = _friendsPage
-    Instance.new("UICorner", _dropdown).CornerRadius = UDim.new(0, 8)
-    local _ddStroke = Instance.new("UIStroke", _dropdown)
-    _ddStroke.Color = Color3.fromRGB(95, 165, 190)
-    _ddStroke.Thickness = 1.2
-
-    local _ddLayout = Instance.new("UIListLayout", _dropdown)
-    _ddLayout.Padding = UDim.new(0, 3)
-    _ddLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local _ddPadding = Instance.new("UIPadding", _dropdown)
-    _ddPadding.PaddingTop = UDim.new(0, 5)
-    _ddPadding.PaddingBottom = UDim.new(0, 5)
-    _ddPadding.PaddingLeft = UDim.new(0, 5)
-    _ddPadding.PaddingRight = UDim.new(0, 9)
-
-    local function _closeDropdown()
-        _dropdown.Visible = false
-        _activeSlot = nil
-    end
-
-    local function _checkSelectedPair()
-        if _destroyed then return end
-        if not _selectedA or not _selectedB then
-            _setResultUI("idle", "Chưa có kết quả", "Hãy chọn đủ người A và người B")
-            return
-        end
-
-        local p1, p2 = _selectedA, _selectedB
-        if not p1.Parent or not p2.Parent then
-            _statusLabel.Text = "Người chơi đã rời server!"
-            _setResultUI("idle", "Không thể kiểm tra", "Một trong hai người đã rời server")
-            return
-        end
-
-        _statusLabel.Text = "Đang kiểm tra..."
-        _setResultUI("loading", "Đang kiểm tra...", p1.DisplayName .. "  <-->  " .. p2.DisplayName)
-
-        task.spawn(function()
-            local isFriend = false
-
-            -- Kiểm tra nhanh bằng IsFriendsWith trước
-            local ok1, r1 = pcall(function() return p1:IsFriendsWith(p2.UserId) end)
-            if ok1 and r1 == true then
-                isFriend = true
-            else
-                local ok2, r2 = pcall(function() return p2:IsFriendsWith(p1.UserId) end)
-                if ok2 and r2 == true then
-                    isFriend = true
-                else
-                    -- Dự phòng bằng API HTTP nếu IsFriendsWith bị lỗi hoặc trả false
-                    local map1 = _getFriendMap(p1.UserId)
-                    if map1 and map1[p2.UserId] then
-                        isFriend = true
-                    elseif not map1 then
-                        local map2 = _getFriendMap(p2.UserId)
-                        if map2 and map2[p1.UserId] then
-                            isFriend = true
-                        end
-                    end
-                end
-            end
-
-            if _destroyed then return end
-            if isFriend then
-                _statusLabel.Text = "Hoàn tất!"
-                _setResultUI("friend", "LÀ BẠN BÈ", p1.DisplayName .. "  <-->  " .. p2.DisplayName)
-                _notify("Check Friend", p1.DisplayName .. " và " .. p2.DisplayName .. " LÀ bạn bè!", 3)
-            else
-                _statusLabel.Text = "Hoàn tất!"
-                _setResultUI("not_friend", "KHÔNG PHẢI BẠN BÈ", p1.DisplayName .. "  <-->  " .. p2.DisplayName)
-                _notify("Check Friend", p1.DisplayName .. " và " .. p2.DisplayName .. " KHÔNG phải bạn bè.", 3)
-            end
-        end)
-    end
-
-    local function _openDropdown(slot)
-        if _destroyed then return end
-        if _dropdown.Visible and _activeSlot == slot then
-            _closeDropdown()
-            return
-        end
-
-        _activeSlot = slot
-        for _, child in ipairs(_dropdown:GetChildren()) do
-            if child:IsA("TextButton") or child:IsA("TextLabel") then
-                child:Destroy()
-            end
-        end
-
-        local list = _Players:GetPlayers()
-        table.sort(list, function(a, b)
-            return a.DisplayName:lower() < b.DisplayName:lower()
-        end)
-
-        local order = 0
-        for _, plr in ipairs(list) do
-            if slot == "A" or (slot == "B" and plr ~= _selectedA) then
-                order = order + 1
-                local item = Instance.new("TextButton")
-                item.Size = UDim2.new(1, 0, 0, 26)
-                item.BackgroundColor3 = Color3.fromRGB(22, 42, 54)
-                item.BorderSizePixel = 0
-                item.Text = plr.DisplayName
-                item.TextColor3 = Color3.fromRGB(235, 248, 255)
-                item.Font = Enum.Font.Gotham
-                item.TextSize = 11
-                item.TextXAlignment = Enum.TextXAlignment.Left
-                item.LayoutOrder = order
-                item.ZIndex = 11
-                item.Parent = _dropdown
-                Instance.new("UICorner", item).CornerRadius = UDim.new(0, 5)
-                local pad = Instance.new("UIPadding", item)
-                pad.PaddingLeft = UDim.new(0, 8)
-
-                item.MouseButton1Click:Connect(function()
-                    if _destroyed then return end
-                    if slot == "A" then
-                        _selectedA = plr
-                        _btnA.Text = "A: " .. plr.DisplayName
-                        _btnA.TextColor3 = Color3.fromRGB(235, 248, 255)
-                        _btnA.Size = UDim2.new(0.49, 0, 1, 0)
-                        _btnB.Visible = true
-                        if _selectedB == plr then
-                            _selectedB = nil
-                            _btnB.Text = "Chọn người B..."
-                        end
-                        _closeDropdown()
-                        _checkSelectedPair()
-                    else
-                        _selectedB = plr
-                        _btnB.Text = "B: " .. plr.DisplayName
-                        _btnB.TextColor3 = Color3.fromRGB(235, 248, 255)
-                        _closeDropdown()
-                        _checkSelectedPair()
-                    end
-                end)
-            end
-        end
-
-        _dropdown.Visible = true
-    end
-
-    _btnA.MouseButton1Click:Connect(function()
-        _openDropdown("A")
-    end)
-
-    _btnB.MouseButton1Click:Connect(function()
-        _openDropdown("B")
-    end)
-
-    -- Gán lại hàm cho nút "Check lại" ở góc trên
-    local _scanServerFriends = _checkSelectedPair
-    -- ============================================================
-    -- HÀM DỪNG & TẮT HẲN SCRIPT KHI BẤM NÚT "X"
-    -- ============================================================
-    local function _stopAndDestroyScript()
-        if _destroyed then return end
-        _destroyed = true
-        _scanToken = -1
-        _CONFIG.Notify = false
-
-        env.__AugMenu_Loaded = false
-        env.ScanServerFriends = nil
-
-        if _screenGui and _screenGui.Parent then
-            _screenGui:Destroy()
-        end
-    end
--- ============================================================
-    -- Ô SỐ 3 ("Copy Anim"): TRẢ VỀ GỐC + BẢNG "SẴN" + XUẤT ID NGUYÊN BỘ
-    -- ============================================================
-    _btnSlot3.Text = "Copy Anim"
-
-    -- DANH SÁCH ANIMATION CÓ SẴN (BẠN DÁN ĐOẠN "XUẤT ID" VÀO ĐÂY)
-    local _PRESET_ANIM_SETS = {
-{
-    Name = "ALIEN_XK",
-    Ids = {
-        idle  = "rbxassetid://132338447403664",
-        walk  = "rbxassetid://98713727778027",
-        run   = "rbxassetid://133955346539948",
-        jump  = "rbxassetid://101243687964543",
-        fall  = "rbxassetid://109163938039629",
-        climb = "rbxassetid://97824616490448",
-        swim  = "rbxassetid://98638030176770",
-    }
-        },
-        -- Thêm bộ mới ở đây theo đúng mẫu trên
-    }
-
-    local _oldAnimPage = _mainFrame:FindFirstChild("CopyAnimPage")
-    if _oldAnimPage then _oldAnimPage:Destroy() end
-
-    local _ANIM_CATEGORIES = {
-        { Key = "idle",  Label = "Nhàn Rỗi", Folder = "idle"  },
-        { Key = "walk",  Label = "Đi Bộ",    Folder = "walk"  },
-        { Key = "run",   Label = "Chạy",     Folder = "run"   },
-        { Key = "jump",  Label = "Nhảy",     Folder = "jump"  },
-        { Key = "fall",  Label = "Té",       Folder = "fall"  },
-        { Key = "climb", Label = "Leo",      Folder = "climb" },
-        { Key = "swim",  Label = "Bơi",      Folder = "swim"  },
-    }
-
-    local _animPage = Instance.new("Frame")
-    _animPage.Name = "CopyAnimPage"
-    _animPage.Size = UDim2.new(1, -20, 1, -42)
-    _animPage.Position = UDim2.new(0, 10, 0, 36)
-    _animPage.BackgroundTransparency = 1
-    _animPage.Visible = false
-    _animPage.Parent = _mainFrame
-
-    local _animStatus = Instance.new("TextLabel")
-    _animStatus.Size = UDim2.new(1, -104, 0, 18)
-    _animStatus.Position = UDim2.new(0, 2, 0, 0)
-    _animStatus.BackgroundTransparency = 1
-    _animStatus.Text = "Chọn người chơi hoặc [Sẵn]..."
-    _animStatus.TextColor3 = Color3.fromRGB(165, 210, 225)
-    _animStatus.Font = Enum.Font.Gotham
-    _animStatus.TextSize = 11
-    _animStatus.TextXAlignment = Enum.TextXAlignment.Left
-    _animStatus.TextTruncate = Enum.TextTruncate.AtEnd
-    _animStatus.Parent = _animPage
-
-    -- Nút "Sẵn" mở bảng animation có sẵn
-    local _presetBtn = Instance.new("TextButton")
-    _presetBtn.Size = UDim2.new(0, 44, 0, 18)
-    _presetBtn.Position = UDim2.new(1, -100, 0, 0)
-    _presetBtn.BackgroundColor3 = Color3.fromRGB(40, 105, 130)
-    _presetBtn.BorderSizePixel = 0
-    _presetBtn.Text = "Sẵn"
-    _presetBtn.TextColor3 = Color3.fromRGB(240, 250, 255)
-    _presetBtn.Font = Enum.Font.GothamBold
-    _presetBtn.TextSize = 10
-    _presetBtn.Parent = _animPage
-    Instance.new("UICorner", _presetBtn).CornerRadius = UDim.new(0, 5)
-
-    local _animBackBtn = Instance.new("TextButton")
-    _animBackBtn.Size = UDim2.new(0, 52, 0, 18)
-    _animBackBtn.Position = UDim2.new(1, -52, 0, 0)
-    _animBackBtn.BackgroundColor3 = Color3.fromRGB(28, 52, 66)
-    _animBackBtn.BorderSizePixel = 0
-    _animBackBtn.Text = "Quay lại"
-    _animBackBtn.TextColor3 = Color3.fromRGB(230, 245, 255)
-    _animBackBtn.Font = Enum.Font.GothamBold
-    _animBackBtn.TextSize = 10
-    _animBackBtn.Parent = _animPage
-    Instance.new("UICorner", _animBackBtn).CornerRadius = UDim.new(0, 5)
-
-    -- Thanh chọn người chơi + nút Lấy ID + nút Xuất ID nguyên bộ
-    local _animTargetBtn = Instance.new("TextButton")
-    _animTargetBtn.Size = UDim2.new(0.46, 0, 0, 24)
-    _animTargetBtn.Position = UDim2.new(0, 0, 0, 20)
-    _animTargetBtn.BackgroundColor3 = Color3.fromRGB(16, 30, 38)
-    _animTargetBtn.BorderSizePixel = 0
-    _animTargetBtn.Text = "Chọn người..."
-    _animTargetBtn.TextColor3 = Color3.fromRGB(200, 230, 245)
-    _animTargetBtn.Font = Enum.Font.GothamBold
-    _animTargetBtn.TextSize = 11
-    _animTargetBtn.TextTruncate = Enum.TextTruncate.AtEnd
-    _animTargetBtn.Parent = _animPage
-    Instance.new("UICorner", _animTargetBtn).CornerRadius = UDim.new(0, 6)
-    local _atStroke = Instance.new("UIStroke", _animTargetBtn)
-    _atStroke.Color = Color3.fromRGB(70, 120, 140)
-    _atStroke.Thickness = 1
-
-    local _fetchBtn = Instance.new("TextButton")
-    _fetchBtn.Size = UDim2.new(0.25, 0, 0, 24)
-    _fetchBtn.Position = UDim2.new(0.48, 0, 0, 20)
-    _fetchBtn.BackgroundColor3 = Color3.fromRGB(34, 88, 122)
-    _fetchBtn.BorderSizePixel = 0
-    _fetchBtn.Text = "Lấy ID"
-    _fetchBtn.TextColor3 = Color3.fromRGB(240, 248, 255)
-    _fetchBtn.Font = Enum.Font.GothamBold
-    _fetchBtn.TextSize = 10
-    _fetchBtn.Parent = _animPage
-    Instance.new("UICorner", _fetchBtn).CornerRadius = UDim.new(0, 6)
-
-    local _exportAllBtn = Instance.new("TextButton")
-    _exportAllBtn.Size = UDim2.new(0.25, 0, 0, 24)
-    _exportAllBtn.Position = UDim2.new(0.75, 0, 0, 20)
-    _exportAllBtn.BackgroundColor3 = Color3.fromRGB(115, 78, 165)
-    _exportAllBtn.BorderSizePixel = 0
-    _exportAllBtn.Text = "Xuất ID"
-    _exportAllBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    _exportAllBtn.Font = Enum.Font.GothamBold
-    _exportAllBtn.TextSize = 10
-    _exportAllBtn.Parent = _animPage
-    Instance.new("UICorner", _exportAllBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Khung cuộn chứa: "Nguyên bộ" + 7 mục hoạt ảnh có ô đánh dấu "X"
-    local _catScroll = Instance.new("ScrollingFrame")
-    _catScroll.Size = UDim2.new(1, 0, 0, 102)
-    _catScroll.Position = UDim2.new(0, 0, 0, 48)
-    _catScroll.BackgroundColor3 = Color3.fromRGB(8, 16, 22)
-    _catScroll.BackgroundTransparency = 0.2
-    _catScroll.BorderSizePixel = 0
-    _catScroll.ScrollBarThickness = 5
-    _catScroll.ScrollingDirection = Enum.ScrollingDirection.Y
-    _catScroll.ScrollBarImageColor3 = Color3.fromRGB(95, 165, 190)
-    _catScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    _catScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    _catScroll.Parent = _animPage
-    Instance.new("UICorner", _catScroll).CornerRadius = UDim.new(0, 6)
-
-    local _catLayout = Instance.new("UIListLayout", _catScroll)
-    _catLayout.Padding = UDim.new(0, 3)
-    _catLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local _catPad = Instance.new("UIPadding", _catScroll)
-    _catPad.PaddingTop = UDim.new(0, 4)
-    _catPad.PaddingBottom = UDim.new(0, 4)
-    _catPad.PaddingLeft = UDim.new(0, 4)
-    _catPad.PaddingRight = UDim.new(0, 8)
-
-    -- Thanh nút dưới: Áp dụng & Khôi phục gốc
-    local _applyBtn = Instance.new("TextButton")
-    _applyBtn.Size = UDim2.new(0.60, 0, 0, 26)
-    _applyBtn.Position = UDim2.new(0, 0, 0, 154)
-    _applyBtn.BackgroundColor3 = Color3.fromRGB(36, 130, 88)
-    _applyBtn.BorderSizePixel = 0
-    _applyBtn.Text = "Áp dụng mục có [X]"
-    _applyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    _applyBtn.Font = Enum.Font.GothamBold
-    _applyBtn.TextSize = 11
-    _applyBtn.Parent = _animPage
-    Instance.new("UICorner", _applyBtn).CornerRadius = UDim.new(0, 6)
-
-    local _resetAnimBtn = Instance.new("TextButton")
-    _resetAnimBtn.Size = UDim2.new(0.38, 0, 0, 26)
-    _resetAnimBtn.Position = UDim2.new(0.62, 0, 0, 154)
-    _resetAnimBtn.BackgroundColor3 = Color3.fromRGB(165, 60, 70)
-    _resetAnimBtn.BorderSizePixel = 0
-    _resetAnimBtn.Text = "Gốc"
-    _resetAnimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    _resetAnimBtn.Font = Enum.Font.GothamBold
-    _resetAnimBtn.TextSize = 11
-    _resetAnimBtn.Parent = _animPage
-    Instance.new("UICorner", _resetAnimBtn).CornerRadius = UDim.new(0, 6)
-
-    -- Dropdown chọn người chơi (đè lên trên khi mở)
-    local _animDropdown = Instance.new("ScrollingFrame")
-    _animDropdown.Size = UDim2.new(1, 0, 0, 130)
-    _animDropdown.Position = UDim2.new(0, 0, 0, 48)
-    _animDropdown.BackgroundColor3 = Color3.fromRGB(10, 20, 28)
-    _animDropdown.BackgroundTransparency = 0.04
-    _animDropdown.BorderSizePixel = 0
-    _animDropdown.ScrollBarThickness = 5
-    _animDropdown.ScrollingDirection = Enum.ScrollingDirection.Y
-    _animDropdown.ScrollBarImageColor3 = Color3.fromRGB(95, 165, 190)
-    _animDropdown.CanvasSize = UDim2.new(0, 0, 0, 0)
-    _animDropdown.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    _animDropdown.ZIndex = 12
-    _animDropdown.Visible = false
-    _animDropdown.Parent = _animPage
-    Instance.new("UICorner", _animDropdown).CornerRadius = UDim.new(0, 8)
-    local _adStroke = Instance.new("UIStroke", _animDropdown)
-    _adStroke.Color = Color3.fromRGB(95, 165, 190)
-    _adStroke.Thickness = 1.2
-
-    local _adLayout = Instance.new("UIListLayout", _animDropdown)
-    _adLayout.Padding = UDim.new(0, 3)
-    _adLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    local _adPad = Instance.new("UIPadding", _animDropdown)
-    _adPad.PaddingTop = UDim.new(0, 5)
-    _adPad.PaddingBottom = UDim.new(0, 5)
-    _adPad.PaddingLeft = UDim.new(0, 5)
-    _adPad.PaddingRight = UDim.new(0, 9)
-
-    -- BẢNG CHỌN BỘ ANIMATION CÓ SẴN ("Sẵn")
-    local _presetPanel = Instance.new("Frame")
-    _presetPanel.Name = "PresetAnimPanel"
-    _presetPanel.Size = UDim2.new(1, 0, 0, 158)
-    _presetPanel.Position = UDim2.new(0, 0, 0, 22)
-    _presetPanel.BackgroundColor3 = Color3.fromRGB(10, 20, 28)
-    _presetPanel.BackgroundTransparency = 0.03
-    _presetPanel.BorderSizePixel = 0
-    _presetPanel.ZIndex = 15
-    _presetPanel.Visible = false
-    _presetPanel.Parent = _animPage
-    Instance.new("UICorner", _presetPanel).CornerRadius = UDim.new(0, 8)
-    local _ppStroke = Instance.new("UIStroke", _presetPanel)
-    _ppStroke.Color = Color3.fromRGB(95, 190, 220)
-    _ppStroke.Thickness = 1.4
-
-    local _presetTitle = Instance.new("TextLabel")
-    _presetTitle.Size = UDim2.new(1, -50, 0, 22)
-    _presetTitle.Position = UDim2.new(0, 8, 0, 4)
-    _presetTitle.BackgroundTransparency = 1
-    _presetTitle.Text = "Bộ Animation có sẵn"
-    _presetTitle.TextColor3 = Color3.fromRGB(220, 245, 255)
-    _presetTitle.Font = Enum.Font.GothamBold
-    _presetTitle.TextSize = 11
-    _presetTitle.TextXAlignment = Enum.TextXAlignment.Left
-    _presetTitle.ZIndex = 16
-    _presetTitle.Parent = _presetPanel
-
-    local _presetCloseBtn = Instance.new("TextButton")
-    _presetCloseBtn.Size = UDim2.new(0, 38, 0, 18)
-    _presetCloseBtn.Position = UDim2.new(1, -44, 0, 6)
-    _presetCloseBtn.BackgroundColor3 = Color3.fromRGB(175, 50, 60)
-    _presetCloseBtn.BorderSizePixel = 0
-    _presetCloseBtn.Text = "Đóng"
-    _presetCloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-    _presetCloseBtn.Font = Enum.Font.GothamBold
-    _presetCloseBtn.TextSize = 10
-    _presetCloseBtn.ZIndex = 16
-    _presetCloseBtn.Parent = _presetPanel
-    Instance.new("UICorner", _presetCloseBtn).CornerRadius = UDim.new(0, 4)
-
-    local _presetScroll = Instance.new("ScrollingFrame")
-    _presetScroll.Size = UDim2.new(1, -12, 1, -34)
-    _presetScroll.Position = UDim2.new(0, 6, 0, 28)
-    _presetScroll.BackgroundTransparency = 1
-    _presetScroll.BorderSizePixel = 0
-    _presetScroll.ScrollBarThickness = 5
-    _presetScroll.ScrollingDirection = Enum.ScrollingDirection.Y
-    _presetScroll.ScrollBarImageColor3 = Color3.fromRGB(95, 165, 190)
-    _presetScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    _presetScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    _presetScroll.ZIndex = 16
-    _presetScroll.Parent = _presetPanel
-
-    local _psLayout = Instance.new("UIListLayout", _presetScroll)
-    _psLayout.Padding = UDim.new(0, 4)
-    _psLayout.SortOrder = Enum.SortOrder.LayoutOrder
-
-    -- ============================================================
-    -- BIẾN LƯU TRỮ & LOGIC PHÂN LOẠI ID
-    -- ============================================================
-    local _animTarget = nil
-    local _capturedIds = {}
-    local _checkedCats = {}
-    local _originalMyIds = {}
-    local _rowCheckLabels = {}
-    local _rowIdLabels = {}
-    local _allCheckLabel = nil
-
-    local function _backupMyOriginalAnims()
-        if next(_originalMyIds) ~= nil then return end
-        local char = _LocalPlayer.Character
-        local animate = char and char:FindFirstChild("Animate")
-        if not animate then return end
-
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local folder = animate:FindFirstChild(cat.Folder)
-            if folder then
-                local anim = folder:FindFirstChildOfClass("Animation")
-                if anim then
-                    _originalMyIds[cat.Key] = anim.AnimationId
-                end
-            end
-        end
-    end
-
-    local function _displayCapturedIdsOnUI(sourceName)
-        local foundCount = 0
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local id = _capturedIds[cat.Key]
-            if id and id ~= "" then
-                foundCount = foundCount + 1
-                if _rowIdLabels[cat.Key] then
-                    _rowIdLabels[cat.Key].Text = id:gsub("rbxassetid://", "")
-                end
-            else
-                if _rowIdLabels[cat.Key] then
-                    _rowIdLabels[cat.Key].Text = "(gốc)"
-                end
-            end
-        end
-        _animStatus.Text = string.format("Đã nạp %d/7 mục (%s)", foundCount, sourceName or "?")
-    end
-
-    local function _captureFromTarget(plr)
-        if _destroyed or not plr or not plr.Character then
-            _animStatus.Text = "Không tìm thấy nhân vật!"
-            return
-        end
-
-        _backupMyOriginalAnims()
-
-        local animate = plr.Character:FindFirstChild("Animate")
-        if not animate then
-            _animStatus.Text = "Không đọc được Animate của họ!"
-            return
-        end
-
-        _capturedIds = {}
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local folder = animate:FindFirstChild(cat.Folder)
-            if folder then
-                local anim = folder:FindFirstChildOfClass("Animation")
-                if anim and anim.AnimationId and anim.AnimationId ~= "" then
-                    _capturedIds[cat.Key] = anim.AnimationId
-                end
-            end
-        end
-
-        _displayCapturedIdsOnUI(plr.DisplayName)
-    end
-
-    local function _updateCheckboxesUI()
-        local allChecked = true
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local isOn = _checkedCats[cat.Key] == true
-            if not isOn then allChecked = false end
-            if _rowCheckLabels[cat.Key] then
-                _rowCheckLabels[cat.Key].Text = isOn and "X" or ""
-                _rowCheckLabels[cat.Key].BackgroundColor3 = isOn
-                    and Color3.fromRGB(36, 130, 88)
-                    or Color3.fromRGB(16, 32, 42)
-            end
-        end
-        if _allCheckLabel then
-            _allCheckLabel.Text = allChecked and "X" or ""
-            _allCheckLabel.BackgroundColor3 = allChecked
-                and Color3.fromRGB(36, 130, 88)
-                or Color3.fromRGB(16, 32, 42)
-        end
-    end
-
-    -- Mục có [X] -> dùng ID đã lấy; mục KHÔNG có [X] -> trả về animation gốc
-    local function _applySelectedAnimations()
-        if _destroyed then return end
-        _backupMyOriginalAnims()
-
-        local char = _LocalPlayer.Character
-        local animate = char and char:FindFirstChild("Animate")
-        if not animate then
-            _animStatus.Text = "Không tìm thấy Animate của bạn!"
-            return
-        end
-
-        local applied = 0
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local folder = animate:FindFirstChild(cat.Folder)
-            if folder then
-                local anim = folder:FindFirstChildOfClass("Animation")
-                if anim then
-                    if _checkedCats[cat.Key] and _capturedIds[cat.Key] and _capturedIds[cat.Key] ~= "" then
-                        anim.AnimationId = _capturedIds[cat.Key]
-                        applied = applied + 1
-                    elseif _originalMyIds[cat.Key] then
-                        -- Mục KHÔNG được đánh dấu X -> trả về animation gốc
-                        anim.AnimationId = _originalMyIds[cat.Key]
-                    end
-                end
-            end
-        end
-
-        local hum = char:FindFirstChildOfClass("Humanoid")
-        if hum then
-            for _, tr in ipairs(hum:GetPlayingAnimationTracks()) do
-                pcall(function() tr:Stop(0) end)
-            end
-        end
-
-        _animStatus.Text = string.format("Áp dụng %d mục (còn lại: gốc)", applied)
-    end
-
-    local function _restoreOriginalAnims()
-        local char = _LocalPlayer.Character
-        local animate = char and char:FindFirstChild("Animate")
-        if not animate or next(_originalMyIds) == nil then
-            _animStatus.Text = "Chưa có dữ liệu gốc để khôi phục!"
-            return
-        end
-
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local folder = animate:FindFirstChild(cat.Folder)
-            if folder then
-                local anim = folder:FindFirstChildOfClass("Animation")
-                if anim and _originalMyIds[cat.Key] then
-                    anim.AnimationId = _originalMyIds[cat.Key]
-                end
-            end
-        end
-        _animStatus.Text = "Đã khôi phục toàn bộ gốc!"
-    end
-
-    -- Xuất ID nguyên bộ thành đoạn Lua để dán vào _PRESET_ANIM_SETS
-    local function _exportFullSetIds()
-        if _destroyed then return end
-        local setName = (_animTarget and _animTarget.DisplayName) or "Bộ Anim"
-        local lines = {
-            "{",
-            string.format('    Name = "%s",', setName),
-            "    Ids = {"
-        }
-        for _, cat in ipairs(_ANIM_CATEGORIES) do
-            local id = _capturedIds[cat.Key] or ""
-            table.insert(lines, string.format('        %-5s = "%s",', cat.Key, id))
-        end
-        table.insert(lines, "    }")
-        table.insert(lines, "},")
-        local output = table.concat(lines, "\n")
-
-        if setclipboard then
-            pcall(setclipboard, output)
-            _animStatus.Text = "Đã copy nguyên bộ ID!"
-            _notify("Xuất ID", "Đã copy nguyên bộ ID (" .. setName .. ") vào clipboard!", 3)
-        else
-            print("\n=== EXPORT ANIM SET (" .. setName .. ") ===\n" .. output)
-            _animStatus.Text = "Đã in ra Console (F9)!"
-        end
-    end
-
-    local function _stopCopyAnimLoop()
-        _restoreOriginalAnims()
-    end
-
-    -- Đổ danh sách vào bảng "Sẵn"
-    local function _buildPresetList()
-        for _, child in ipairs(_presetScroll:GetChildren()) do
-            if child:IsA("TextButton") then child:Destroy() end
-        end
-
-        for idx, preset in ipairs(_PRESET_ANIM_SETS) do
-            local btn = Instance.new("TextButton")
-            btn.Size = UDim2.new(1, 0, 0, 28)
-            btn.BackgroundColor3 = Color3.fromRGB(22, 46, 58)
-            btn.BorderSizePixel = 0
-            btn.Text = preset.Name
-            btn.TextColor3 = Color3.fromRGB(235, 248, 255)
-            btn.Font = Enum.Font.GothamBold
-            btn.TextSize = 11
-            btn.TextXAlignment = Enum.TextXAlignment.Left
-            btn.LayoutOrder = idx
-            btn.ZIndex = 17
-            btn.Parent = _presetScroll
-            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-            local p = Instance.new("UIPadding", btn)
-            p.PaddingLeft = UDim.new(0, 8)
-
-            btn.MouseButton1Click:Connect(function()
-                if _destroyed then return end
-                _backupMyOriginalAnims()
-                _capturedIds = {}
-                for _, cat in ipairs(_ANIM_CATEGORIES) do
-                    local id = preset.Ids and preset.Ids[cat.Key]
-                    if id and id ~= "" then
-                        _capturedIds[cat.Key] = id
-                    end
-                end
-                _presetPanel.Visible = false
-                _displayCapturedIdsOnUI(preset.Name)
-            end)
-        end
-    end
-
-    -- Tạo dòng "Nguyên bộ" + 7 mục
-    local function _createRow(order, labelText, idText, isAllRow, catKey)
-        local row = Instance.new("TextButton")
-        row.Size = UDim2.new(1, 0, 0, 22)
-        row.BackgroundColor3 = isAllRow and Color3.fromRGB(26, 54, 68) or Color3.fromRGB(18, 36, 46)
-        row.BorderSizePixel = 0
-        row.Text = ""
-        row.LayoutOrder = order
-        row.Parent = _catScroll
-        Instance.new("UICorner", row).CornerRadius = UDim.new(0, 5)
-
-        local check = Instance.new("TextLabel")
-        check.Size = UDim2.new(0, 18, 0, 18)
-        check.Position = UDim2.new(0, 3, 0.5, -9)
-        check.BackgroundColor3 = Color3.fromRGB(16, 32, 42)
-        check.BorderSizePixel = 0
-        check.Text = ""
-        check.TextColor3 = Color3.fromRGB(255, 255, 255)
-        check.Font = Enum.Font.GothamBold
-        check.TextSize = 11
-        check.Parent = row
-        Instance.new("UICorner", check).CornerRadius = UDim.new(0, 4)
-
-        local nameLbl = Instance.new("TextLabel")
-        nameLbl.Size = UDim2.new(0, 74, 1, 0)
-        nameLbl.Position = UDim2.new(0, 26, 0, 0)
-        nameLbl.BackgroundTransparency = 1
-        nameLbl.Text = labelText
-        nameLbl.TextColor3 = Color3.fromRGB(235, 248, 255)
-        nameLbl.Font = isAllRow and Enum.Font.GothamBold or Enum.Font.Gotham
-        nameLbl.TextSize = 11
-        nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-        nameLbl.Parent = row
-
-        local idLbl = Instance.new("TextLabel")
-        idLbl.Size = UDim2.new(1, -104, 1, 0)
-        idLbl.Position = UDim2.new(0, 100, 0, 0)
-        idLbl.BackgroundTransparency = 1
-        idLbl.Text = idText
-        idLbl.TextColor3 = Color3.fromRGB(150, 195, 215)
-        idLbl.Font = Enum.Font.Gotham
-        idLbl.TextSize = 10
-        idLbl.TextXAlignment = Enum.TextXAlignment.Right
-        idLbl.TextTruncate = Enum.TextTruncate.AtEnd
-        idLbl.Parent = row
-
-        if isAllRow then
-            _allCheckLabel = check
-            row.MouseButton1Click:Connect(function()
-                local allOn = true
-                for _, c in ipairs(_ANIM_CATEGORIES) do
-                    if not _checkedCats[c.Key] then allOn = false break end
-                end
-                for _, c in ipairs(_ANIM_CATEGORIES) do
-                    _checkedCats[c.Key] = not allOn
-                end
-                _updateCheckboxesUI()
-            end)
-        else
-            _rowCheckLabels[catKey] = check
-            _rowIdLabels[catKey] = idLbl
-            row.MouseButton1Click:Connect(function()
-                _checkedCats[catKey] = not _checkedCats[catKey]
-                _updateCheckboxesUI()
-            end)
-        end
-    end
-
-    _createRow(0, "Nguyên bộ", "Tất cả 7 mục", true, nil)
-    for i, cat in ipairs(_ANIM_CATEGORIES) do
-        _createRow(i, cat.Label, "—", false, cat.Key)
-    end
-    _updateCheckboxesUI()
-    _buildPresetList()
-
-    -- Gắn sự kiện nút bấm
-    _animTargetBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _presetPanel.Visible = false
-        if _animDropdown.Visible then
-            _animDropdown.Visible = false
-            return
-        end
-
-        for _, child in ipairs(_animDropdown:GetChildren()) do
-            if child:IsA("TextButton") then child:Destroy() end
-        end
-
-        local list = _Players:GetPlayers()
-        table.sort(list, function(a, b)
-            return a.DisplayName:lower() < b.DisplayName:lower()
-        end)
-
-        local order = 0
-        for _, plr in ipairs(list) do
-            if plr ~= _LocalPlayer then
-                order = order + 1
-                local item = Instance.new("TextButton")
-                item.Size = UDim2.new(1, 0, 0, 26)
-                item.BackgroundColor3 = Color3.fromRGB(22, 42, 54)
-                item.BorderSizePixel = 0
-                item.Text = plr.DisplayName
-                item.TextColor3 = Color3.fromRGB(235, 248, 255)
-                item.Font = Enum.Font.Gotham
-                item.TextSize = 11
-                item.TextXAlignment = Enum.TextXAlignment.Left
-                item.LayoutOrder = order
-                item.ZIndex = 13
-                item.Parent = _animDropdown
-                Instance.new("UICorner", item).CornerRadius = UDim.new(0, 5)
-                local pad = Instance.new("UIPadding", item)
-                pad.PaddingLeft = UDim.new(0, 8)
-
-                item.MouseButton1Click:Connect(function()
-                    if _destroyed then return end
-                    _animTarget = plr
-                    _animTargetBtn.Text = plr.DisplayName
-                    _animTargetBtn.TextColor3 = Color3.fromRGB(235, 248, 255)
-                    _animDropdown.Visible = false
-                    _captureFromTarget(plr)
-                end)
-            end
-        end
-
-        _animDropdown.Visible = true
-    end)
-
-    _fetchBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        if not _animTarget or not _animTarget.Parent then
-            _animStatus.Text = "Hãy chọn người chơi trước!"
-            return
-        end
-        _captureFromTarget(_animTarget)
-    end)
-
-    _exportAllBtn.MouseButton1Click:Connect(_exportFullSetIds)
-    _applyBtn.MouseButton1Click:Connect(_applySelectedAnimations)
-    _resetAnimBtn.MouseButton1Click:Connect(_restoreOriginalAnims)
-
-    _presetBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _animDropdown.Visible = false
-        _presetPanel.Visible = not _presetPanel.Visible
-    end)
-
-    _presetCloseBtn.MouseButton1Click:Connect(function()
-        _presetPanel.Visible = false
-    end)
-
-    _btnSlot3.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _menuPage.Visible = false
-        _friendsPage.Visible = false
-        if _cratePage then _cratePage.Visible = false end
-        _animPage.Visible = true
-    end)
-
-    _animBackBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _animPage.Visible = false
-        _menuPage.Visible = true
-    end)
-    -- ============================================================
-    -- GẮN SỰ KIỆN NÚT BẤM
-    -- ============================================================
-    local function _minimizeToAug()
-        if _destroyed then return end
-        _mainFrame.Visible = false
-        _augPill.Visible = true
-    end
-
-    local function _restoreFromAug()
-        if _destroyed then return end
-        _augPill.Visible = false
-        _mainFrame.Visible = true
-    end
-
-    _minBtn.MouseButton1Click:Connect(_minimizeToAug)
-    _augPill.MouseButton1Click:Connect(_restoreFromAug)
-    _closeStopBtn.MouseButton1Click:Connect(_stopAndDestroyScript)
-
-    _btnCheckFriends.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _menuPage.Visible = false
-        _friendsPage.Visible = true
-    end)
-
-    _backBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        _friendsPage.Visible = false
-        _menuPage.Visible = true
-    end)
-
-    _rescanBtn.MouseButton1Click:Connect(function()
-        if _destroyed then return end
-        task.spawn(_scanServerFriends)
-    end)
-
-    env.ScanServerFriends = _scanServerFriends
-    _scanServerFriends()
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Remote mở rương
+local eventsFolder = ReplicatedStorage:WaitForChild("Events")
+local buyCrateRemote = eventsFolder:WaitForChild("BuyCrate")
+
+-- Cấu hình rương & giá token (theo ảnh: 10, 25, 25)
+local CRATES = {
+	{ Name = "Color Crate", Label = "Rương màu sắc", Cost = 10 },
+	{ Name = "Digital Crate", Label = "Rương kỹ thuật số", Cost = 25 },
+	{ Name = "Standard Crate", Label = "Rương tiêu chuẩn", Cost = 25 },
+}
+
+local MAX_TOKENS = 3000
+local TARGET_RARITY = "Rare"
+local OPEN_DELAY = 0.6 -- Chỉnh tùy độ trễ UI/server của game
+
+-- Tạo GUI
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "CrateAutoOpenerGui"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = playerGui
+
+local mainToggleBtn = Instance.new("TextButton")
+mainToggleBtn.Name = "OpenMenuButton"
+mainToggleBtn.Size = UDim2.new(0, 160, 0, 42)
+mainToggleBtn.Position = UDim2.new(0, 20, 0.5, -21)
+mainToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 39, 46)
+mainToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+mainToggleBtn.Font = Enum.Font.GothamBold
+mainToggleBtn.TextSize = 14
+mainToggleBtn.Text = "Mở bảng rương"
+mainToggleBtn.Parent = screenGui
+Instance.new("UICorner", mainToggleBtn).CornerRadius = UDim.new(0, 8)
+
+local panel = Instance.new("Frame")
+panel.Name = "CrateSelectorPanel"
+panel.Size = UDim2.new(0, 260, 0, 255)
+panel.Position = UDim2.new(0, 195, 0.5, -127)
+panel.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
+panel.Visible = false
+panel.Parent = screenGui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -20, 0, 32)
+title.Position = UDim2.new(0, 10, 0, 8)
+title.BackgroundTransparency = 1
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.Text = "Chọn loại hộp để quay"
+title.Parent = panel
+
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 42)
+statusLabel.Position = UDim2.new(0, 10, 1, -50)
+statusLabel.BackgroundColor3 = Color3.fromRGB(34, 37, 43)
+statusLabel.TextColor3 = Color3.fromRGB(220, 225, 235)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 12
+statusLabel.TextWrapped = true
+statusLabel.Text = "Trạng thái: Đang chờ\nToken đã dùng: 0 / 3000"
+statusLabel.Parent = panel
+Instance.new("UICorner", statusLabel).CornerRadius = UDim.new(0, 6)
+
+-- Trạng thái chạy
+local isRunning = false
+local tokensUsed = 0
+local runToken = 0
+
+-- TẠO HÀM KIỂM TRA ĐÃ NHẬN NAMETAG RARE CHƯA
+-- Bạn cần chỉnh lại phần này cho đúng cấu trúc Inventory / UI của game bạn
+local function hasRareNametag()
+	-- Ví dụ 1: Kiểm tra trong PlayerGui hoặc Folder dữ liệu nếu game lưu nametag ở đó
+	-- Ví dụ 2: Lắng nghe RemoteEvent trả về kết quả mở rương (khuyên dùng)
+	return false
+end
+
+local function updateStatus(msg)
+	statusLabel.Text = string.format("%s\nToken đã dùng: %d / %d", msg, tokensUsed, MAX_TOKENS)
+end
+
+local function stopRolling(reason)
+	isRunning = false
+	runToken += 1
+	updateStatus("Đã dừng: " .. reason)
+end
+
+local function startRolling(crateInfo)
+	if isRunning then
+		stopRolling("Đổi loại rương")
+	end
+
+	isRunning = true
+	runToken += 1
+	local currentRun = runToken
+
+	panel.Visible = false
+	updateStatus("Đang quay " .. crateInfo.Label .. "...")
+
+	task.spawn(function()
+		while isRunning and currentRun == runToken do
+			-- Kiểm tra vượt quá 3000 token trước khi quay tiếp
+			if tokensUsed + crateInfo.Cost > MAX_TOKENS then
+				stopRolling("Vượt quá 3000 token")
+				break
+			end
+
+			-- Gửi remote mở hộp
+			local args = { crateInfo.Name }
+			buyCrateRemote:FireServer(unpack(args))
+
+			tokensUsed += crateInfo.Cost
+			updateStatus("Đang quay " .. crateInfo.Label .. "...")
+
+			task.wait(OPEN_DELAY)
+
+			-- Kiểm tra điều kiện dừng khi ra Rare
+			if hasRareNametag() then
+				stopRolling("Đã ra nametag " .. TARGET_RARITY .. "!")
+				break
+			end
+		end
+	end)
+end
+
+-- Tạo các nút chọn rương
+for i, crateInfo in ipairs(CRATES) do
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -20, 0, 36)
+	btn.Position = UDim2.new(0, 10, 0, 36 + (i - 1) * 42)
+	btn.BackgroundColor3 = Color3.fromRGB(48, 54, 65)
+	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.Font = Enum.Font.GothamSemibold
+	btn.TextSize = 13
+	btn.Text = string.format("%s (%d token)", crateInfo.Label, crateInfo.Cost)
+	btn.Parent = panel
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+	btn.MouseButton1Click:Connect(function()
+		startRolling(crateInfo)
+	end)
+end
+
+-- Nút Dừng & Reset
+local stopBtn = Instance.new("TextButton")
+stopBtn.Size = UDim2.new(0.48, -12, 0, 30)
+stopBtn.Position = UDim2.new(0, 10, 1, -86)
+stopBtn.BackgroundColor3 = Color3.fromRGB(145, 45, 45)
+stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+stopBtn.Font = Enum.Font.GothamBold
+stopBtn.TextSize = 12
+stopBtn.Text = "Dừng"
+stopBtn.Parent = panel
+Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 6)
+
+stopBtn.MouseButton1Click:Connect(function()
+	stopRolling("Người dùng bấm dừng")
 end)
 
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0.48, -12, 0, 30)
+resetBtn.Position = UDim2.new(0.52, 2, 1, -86)
+resetBtn.BackgroundColor3 = Color3.fromRGB(65, 75, 90)
+resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 12
+resetBtn.Text = "Reset token"
+resetBtn.Parent = panel
+Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
+
+resetBtn.MouseButton1Click:Connect(function()
+	tokensUsed = 0
+	updateStatus(isRunning and "Đang quay..." or "Đã reset bộ đếm")
+end)
+
+-- Bật/tắt bảng chọn
+mainToggleBtn.MouseButton1Click:Connect(function()
+	panel.Visible = not panel.Visible
+end)

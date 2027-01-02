@@ -1,185 +1,366 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 
--- Remote mở rương
-local eventsFolder = ReplicatedStorage:WaitForChild("Events")
-local buyCrateRemote = eventsFolder:WaitForChild("BuyCrate")
+local buyCrateRemote = ReplicatedStorage
+	:WaitForChild("Events")
+	:WaitForChild("BuyCrate")
 
--- Cấu hình rương & giá token (theo ảnh: 10, 25, 25)
 local CRATES = {
-	{ Name = "Color Crate", Label = "Rương màu sắc", Cost = 10 },
-	{ Name = "Digital Crate", Label = "Rương kỹ thuật số", Cost = 25 },
-	{ Name = "Standard Crate", Label = "Rương tiêu chuẩn", Cost = 25 },
+	{ Name = "Color Crate", Short = "Color", Cost = 10, Accent = Color3.fromRGB(236, 72, 153) },
+	{ Name = "Digital Crate", Short = "Digital", Cost = 25, Accent = Color3.fromRGB(34, 197, 94) },
+	{ Name = "Standard Crate", Short = "Standard", Cost = 25, Accent = Color3.fromRGB(226, 214, 185) },
 }
 
 local MAX_TOKENS = 3000
 local TARGET_RARITY = "Rare"
-local OPEN_DELAY = 0.6 -- Chỉnh tùy độ trễ UI/server của game
 
--- Tạo GUI
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "CrateAutoOpenerGui"
-screenGui.ResetOnSpawn = false
-screenGui.Parent = playerGui
-
-local mainToggleBtn = Instance.new("TextButton")
-mainToggleBtn.Name = "OpenMenuButton"
-mainToggleBtn.Size = UDim2.new(0, 160, 0, 42)
-mainToggleBtn.Position = UDim2.new(0, 20, 0.5, -21)
-mainToggleBtn.BackgroundColor3 = Color3.fromRGB(35, 39, 46)
-mainToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-mainToggleBtn.Font = Enum.Font.GothamBold
-mainToggleBtn.TextSize = 14
-mainToggleBtn.Text = "Mở bảng rương"
-mainToggleBtn.Parent = screenGui
-Instance.new("UICorner", mainToggleBtn).CornerRadius = UDim.new(0, 8)
-
-local panel = Instance.new("Frame")
-panel.Name = "CrateSelectorPanel"
-panel.Size = UDim2.new(0, 260, 0, 255)
-panel.Position = UDim2.new(0, 195, 0.5, -127)
-panel.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
-panel.Visible = false
-panel.Parent = screenGui
-Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -20, 0, 32)
-title.Position = UDim2.new(0, 10, 0, 8)
-title.BackgroundTransparency = 1
-title.TextColor3 = Color3.fromRGB(255, 255, 255)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 15
-title.Text = "Chọn loại hộp để quay"
-title.Parent = panel
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -20, 0, 42)
-statusLabel.Position = UDim2.new(0, 10, 1, -50)
-statusLabel.BackgroundColor3 = Color3.fromRGB(34, 37, 43)
-statusLabel.TextColor3 = Color3.fromRGB(220, 225, 235)
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextSize = 12
-statusLabel.TextWrapped = true
-statusLabel.Text = "Trạng thái: Đang chờ\nToken đã dùng: 0 / 3000"
-statusLabel.Parent = panel
-Instance.new("UICorner", statusLabel).CornerRadius = UDim.new(0, 6)
-
--- Trạng thái chạy
+-- Trạng thái
+local selectedCrate = CRATES[1]
 local isRunning = false
 local tokensUsed = 0
-local runToken = 0
+local openDelay = 0.65
+local gotRareNametag = false
+local runId = 0
 
--- TẠO HÀM KIỂM TRA ĐÃ NHẬN NAMETAG RARE CHƯA
--- Bạn cần chỉnh lại phần này cho đúng cấu trúc Inventory / UI của game bạn
-local function hasRareNametag()
-	-- Ví dụ 1: Kiểm tra trong PlayerGui hoặc Folder dữ liệu nếu game lưu nametag ở đó
-	-- Ví dụ 2: Lắng nghe RemoteEvent trả về kết quả mở rương (khuyên dùng)
-	return false
+-- Hàm helper tạo UI gọn
+local function corner(parent, r)
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(0, r)
+	c.Parent = parent
+	return c
 end
 
-local function updateStatus(msg)
-	statusLabel.Text = string.format("%s\nToken đã dùng: %d / %d", msg, tokensUsed, MAX_TOKENS)
+local function stroke(parent, color, thickness)
+	local s = Instance.new("UIStroke")
+	s.Color = color
+	s.Thickness = thickness or 1
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	s.Parent = parent
+	return s
 end
 
-local function stopRolling(reason)
+-- Cho phép kéo thả panel/nút
+local function makeDraggable(dragHandle, targetFrame)
+	local dragging, dragStart, startPos = false, nil, nil
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = targetFrame.Position
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			local delta = input.Position - dragStart
+			targetFrame.Position = UDim2.new(
+				startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+end
+
+-- Xóa GUI cũ nếu reload
+if playerGui:FindFirstChild("CompactCrateHub") then
+	playerGui.CompactCrateHub:Destroy()
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "CompactCrateHub"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
+
+-- Nút mở/đóng nhỏ gọn
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 96, 0, 34)
+toggleBtn.Position = UDim2.new(0, 18, 0.5, -17)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(24, 26, 32)
+toggleBtn.TextColor3 = Color3.fromRGB(245, 247, 250)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 12
+toggleBtn.Text = "CRATES"
+toggleBtn.Parent = gui
+corner(toggleBtn, 10)
+stroke(toggleBtn, Color3.fromRGB(63, 68, 82), 1)
+
+-- Menu chính
+local panel = Instance.new("Frame")
+panel.Size = UDim2.new(0, 276, 0, 212)
+panel.Position = UDim2.new(0, 124, 0.5, -106)
+panel.BackgroundColor3 = Color3.fromRGB(18, 20, 25)
+panel.Visible = false
+panel.Parent = gui
+corner(panel, 14)
+stroke(panel, Color3.fromRGB(52, 57, 70), 1)
+
+-- Header
+local header = Instance.new("Frame")
+header.Size = UDim2.new(1, 0, 0, 36)
+header.BackgroundColor3 = Color3.fromRGB(25, 28, 35)
+header.BorderSizePixel = 0
+header.Parent = panel
+corner(header, 14)
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -76, 1, 0)
+titleLbl.Position = UDim2.new(0, 12, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.TextColor3 = Color3.fromRGB(245, 247, 252)
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextSize = 13
+titleLbl.Text = "Auto Crate • Rare Stop"
+titleLbl.Parent = header
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 24, 0, 24)
+closeBtn.Position = UDim2.new(1, -32, 0.5, -12)
+closeBtn.BackgroundColor3 = Color3.fromRGB(40, 44, 54)
+closeBtn.TextColor3 = Color3.fromRGB(220, 224, 232)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 12
+closeBtn.Text = "×"
+closeBtn.Parent = header
+corner(closeBtn, 7)
+
+makeDraggable(header, panel)
+makeDraggable(toggleBtn, toggleBtn)
+
+-- 3 thẻ chọn rương
+local cardsHolder = Instance.new("Frame")
+cardsHolder.Size = UDim2.new(1, -20, 0, 68)
+cardsHolder.Position = UDim2.new(0, 10, 0, 46)
+cardsHolder.BackgroundTransparency = 1
+cardsHolder.Parent = panel
+
+local layout = Instance.new("UIListLayout")
+layout.FillDirection = Enum.FillDirection.Horizontal
+layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+layout.Padding = UDim.new(0, 8)
+layout.Parent = cardsHolder
+
+local cardButtons = {}
+local function refreshCards()
+	for _, item in ipairs(cardButtons) do
+		local active = (item.Data.Name == selectedCrate.Name)
+		item.Stroke.Color = active and item.Data.Accent or Color3.fromRGB(46, 51, 64)
+		item.Stroke.Thickness = active and 2 or 1
+		item.Frame.BackgroundColor3 = active and Color3.fromRGB(32, 36, 46) or Color3.fromRGB(24, 27, 34)
+	end
+end
+
+for _, crate in ipairs(CRATES) do
+	local card = Instance.new("TextButton")
+	card.Size = UDim2.new(0, 80, 1, 0)
+	card.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+	card.Text = ""
+	card.Parent = cardsHolder
+	corner(card, 10)
+	local s = stroke(card, Color3.fromRGB(46, 51, 64), 1)
+
+	local dot = Instance.new("Frame")
+	dot.Size = UDim2.new(0, 10, 0, 10)
+	dot.Position = UDim2.new(0.5, -5, 0, 10)
+	dot.BackgroundColor3 = crate.Accent
+	dot.BorderSizePixel = 0
+	dot.Parent = card
+	corner(dot, 99)
+
+	local nameLbl = Instance.new("TextLabel")
+	nameLbl.Size = UDim2.new(1, -6, 0, 18)
+	nameLbl.Position = UDim2.new(0, 3, 0, 24)
+	nameLbl.BackgroundTransparency = 1
+	nameLbl.TextColor3 = Color3.fromRGB(240, 243, 248)
+	nameLbl.Font = Enum.Font.GothamBold
+	nameLbl.TextSize = 11
+	nameLbl.Text = crate.Short
+	nameLbl.Parent = card
+
+	local costLbl = Instance.new("TextLabel")
+	costLbl.Size = UDim2.new(1, -6, 0, 16)
+	costLbl.Position = UDim2.new(0, 3, 0, 43)
+	costLbl.BackgroundTransparency = 1
+	costLbl.TextColor3 = Color3.fromRGB(245, 185, 66)
+	costLbl.Font = Enum.Font.GothamMedium
+	costLbl.TextSize = 10
+	costLbl.Text = crate.Cost .. " tok"
+	costLbl.Parent = card
+
+	table.insert(cardButtons, { Data = crate, Frame = card, Stroke = s })
+
+	card.MouseButton1Click:Connect(function()
+		selectedCrate = crate
+		refreshCards()
+	end)
+end
+refreshCards()
+
+-- Thanh tiến trình token
+local barBg = Instance.new("Frame")
+barBg.Size = UDim2.new(1, -20, 0, 10)
+barBg.Position = UDim2.new(0, 10, 0, 124)
+barBg.BackgroundColor3 = Color3.fromRGB(33, 37, 46)
+barBg.BorderSizePixel = 0
+barBg.Parent = panel
+corner(barBg, 99)
+
+local barFill = Instance.new("Frame")
+barFill.Size = UDim2.new(0, 0, 1, 0)
+barFill.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+barFill.BorderSizePixel = 0
+barFill.Parent = barBg
+corner(barFill, 99)
+
+-- Trạng thái + delay
+local infoLbl = Instance.new("TextLabel")
+infoLbl.Size = UDim2.new(1, -92, 0, 22)
+infoLbl.Position = UDim2.new(0, 10, 0, 140)
+infoLbl.BackgroundTransparency = 1
+infoLbl.TextXAlignment = Enum.TextXAlignment.Left
+infoLbl.TextColor3 = Color3.fromRGB(198, 205, 218)
+infoLbl.Font = Enum.Font.Gotham
+infoLbl.TextSize = 11
+infoLbl.Text = "Ready • 0/3000"
+infoLbl.Parent = panel
+
+local delayBox = Instance.new("TextBox")
+delayBox.Size = UDim2.new(0, 68, 0, 22)
+delayBox.Position = UDim2.new(1, -78, 0, 140)
+delayBox.BackgroundColor3 = Color3.fromRGB(28, 31, 39)
+delayBox.TextColor3 = Color3.fromRGB(235, 240, 248)
+delayBox.Font = Enum.Font.GothamMedium
+delayBox.TextSize = 11
+delayBox.Text = "0.65s"
+delayBox.ClearTextOnFocus = true
+delayBox.Parent = panel
+corner(delayBox, 6)
+stroke(delayBox, Color3.fromRGB(52, 57, 70), 1)
+
+delayBox.FocusLost:Connect(function()
+	local num = tonumber(delayBox.Text:match("[%d%.]+"))
+	openDelay = math.clamp(num or 0.65, 0.2, 5)
+	delayBox.Text = string.format("%.2fs", openDelay)
+end)
+
+-- Nút Start / Stop & Reset
+local actionBtn = Instance.new("TextButton")
+actionBtn.Size = UDim2.new(1, -96, 0, 32)
+actionBtn.Position = UDim2.new(0, 10, 1, -42)
+actionBtn.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+actionBtn.TextColor3 = Color3.fromRGB(14, 18, 22)
+actionBtn.Font = Enum.Font.GothamBold
+actionBtn.TextSize = 12
+actionBtn.Text = "START"
+actionBtn.Parent = panel
+corner(actionBtn, 9)
+
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0, 70, 0, 32)
+resetBtn.Position = UDim2.new(1, -80, 1, -42)
+resetBtn.BackgroundColor3 = Color3.fromRGB(37, 41, 51)
+resetBtn.TextColor3 = Color3.fromRGB(225, 230, 238)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 11
+resetBtn.Text = "RESET"
+resetBtn.Parent = panel
+corner(resetBtn, 9)
+
+local function updateHud(msg)
+	local ratio = math.clamp(tokensUsed / MAX_TOKENS, 0, 1)
+	TweenService:Create(barFill, TweenInfo.new(0.2), { Size = UDim2.new(ratio, 0, 1, 0) }):Play()
+
+	if ratio >= 0.85 then
+		barFill.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+	elseif ratio >= 0.6 then
+		barFill.BackgroundColor3 = Color3.fromRGB(245, 158, 11)
+	else
+		barFill.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
+	end
+
+	infoLbl.Text = string.format("%s • %d/%d", msg, tokensUsed, MAX_TOKENS)
+end
+
+local function stopAuto(reason)
 	isRunning = false
-	runToken += 1
-	updateStatus("Đã dừng: " .. reason)
+	runId += 1
+	actionBtn.Text = "START"
+	actionBtn.BackgroundColor3 = Color3.fromRGB(34, 197, 94)
+	actionBtn.TextColor3 = Color3.fromRGB(14, 18, 22)
+	updateHud(reason)
 end
 
-local function startRolling(crateInfo)
-	if isRunning then
-		stopRolling("Đổi loại rương")
+local function startAuto()
+	if gotRareNametag then
+		updateHud("Đã có " .. TARGET_RARITY)
+		return
 	end
 
 	isRunning = true
-	runToken += 1
-	local currentRun = runToken
+	runId += 1
+	local currentId = runId
 
-	panel.Visible = false
-	updateStatus("Đang quay " .. crateInfo.Label .. "...")
+	actionBtn.Text = "STOP"
+	actionBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+	actionBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	updateHud("Rolling " .. selectedCrate.Short)
 
 	task.spawn(function()
-		while isRunning and currentRun == runToken do
-			-- Kiểm tra vượt quá 3000 token trước khi quay tiếp
-			if tokensUsed + crateInfo.Cost > MAX_TOKENS then
-				stopRolling("Vượt quá 3000 token")
+		while isRunning and currentId == runId do
+			if tokensUsed + selectedCrate.Cost > MAX_TOKENS then
+				stopAuto("Limit 3000")
 				break
 			end
 
-			-- Gửi remote mở hộp
-			local args = { crateInfo.Name }
-			buyCrateRemote:FireServer(unpack(args))
+			buyCrateRemote:FireServer(selectedCrate.Name)
+			tokensUsed += selectedCrate.Cost
+			updateHud("Rolling " .. selectedCrate.Short)
 
-			tokensUsed += crateInfo.Cost
-			updateStatus("Đang quay " .. crateInfo.Label .. "...")
+			task.wait(openDelay)
 
-			task.wait(OPEN_DELAY)
-
-			-- Kiểm tra điều kiện dừng khi ra Rare
-			if hasRareNametag() then
-				stopRolling("Đã ra nametag " .. TARGET_RARITY .. "!")
+			if gotRareNametag then
+				stopAuto("Got " .. TARGET_RARITY)
 				break
 			end
 		end
 	end)
 end
 
--- Tạo các nút chọn rương
-for i, crateInfo in ipairs(CRATES) do
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, -20, 0, 36)
-	btn.Position = UDim2.new(0, 10, 0, 36 + (i - 1) * 42)
-	btn.BackgroundColor3 = Color3.fromRGB(48, 54, 65)
-	btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-	btn.Font = Enum.Font.GothamSemibold
-	btn.TextSize = 13
-	btn.Text = string.format("%s (%d token)", crateInfo.Label, crateInfo.Cost)
-	btn.Parent = panel
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-	btn.MouseButton1Click:Connect(function()
-		startRolling(crateInfo)
-	end)
+-- Hook kết quả Rare (nối vào UI/event hiển thị kết quả của game bạn)
+_G.SetRareNametagFound = function(found)
+	gotRareNametag = found == true
+	if gotRareNametag and isRunning then
+		stopAuto("Got " .. TARGET_RARITY)
+	end
 end
 
--- Nút Dừng & Reset
-local stopBtn = Instance.new("TextButton")
-stopBtn.Size = UDim2.new(0.48, -12, 0, 30)
-stopBtn.Position = UDim2.new(0, 10, 1, -86)
-stopBtn.BackgroundColor3 = Color3.fromRGB(145, 45, 45)
-stopBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-stopBtn.Font = Enum.Font.GothamBold
-stopBtn.TextSize = 12
-stopBtn.Text = "Dừng"
-stopBtn.Parent = panel
-Instance.new("UICorner", stopBtn).CornerRadius = UDim.new(0, 6)
-
-stopBtn.MouseButton1Click:Connect(function()
-	stopRolling("Người dùng bấm dừng")
+toggleBtn.MouseButton1Click:Connect(function()
+	panel.Visible = not panel.Visible
 end)
 
-local resetBtn = Instance.new("TextButton")
-resetBtn.Size = UDim2.new(0.48, -12, 0, 30)
-resetBtn.Position = UDim2.new(0.52, 2, 1, -86)
-resetBtn.BackgroundColor3 = Color3.fromRGB(65, 75, 90)
-resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-resetBtn.Font = Enum.Font.GothamBold
-resetBtn.TextSize = 12
-resetBtn.Text = "Reset token"
-resetBtn.Parent = panel
-Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 6)
+closeBtn.MouseButton1Click:Connect(function()
+	panel.Visible = false
+end)
+
+actionBtn.MouseButton1Click:Connect(function()
+	if isRunning then
+		stopAuto("Paused")
+	else
+		startAuto()
+	end
+end)
 
 resetBtn.MouseButton1Click:Connect(function()
 	tokensUsed = 0
-	updateStatus(isRunning and "Đang quay..." or "Đã reset bộ đếm")
-end)
-
--- Bật/tắt bảng chọn
-mainToggleBtn.MouseButton1Click:Connect(function()
-	panel.Visible = not panel.Visible
+	gotRareNametag = false
+	updateHud(isRunning and "Rolling " .. selectedCrate.Short or "Reset")
 end)
